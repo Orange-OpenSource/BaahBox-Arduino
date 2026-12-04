@@ -23,15 +23,20 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h> // Hardware-specific library for ST7789 display
 #include <SPI.h>
-#include <Fonts/FreeSans12pt7b.h>
 
 #include "Sensors/genericSensor.hpp"
 #include "Config/BBConfig.hpp"
 #include "Display/commonDisplay.hpp"
 
+// Reverse TFT front buttons: D0 is active LOW (pull-up), D1/D2 are active HIGH (pull-down)
 #define TFT_BUTTON_A 0
 #define TFT_BUTTON_B 1
 #define TFT_BUTTON_C 2
+
+#define SCREEN_W 240
+#define SCREEN_H 135
+#define GRAPH_W2 118 // width of one graph when 2 sensors are displayed
+#define GRAPH_W1 238 // width of the graph when 1 sensor is displayed
 
 extern genericSensorClass genericSensor;
 
@@ -49,14 +54,13 @@ private:
   int button_A_pressed;
   int button_B_pressed;
   int button_C_pressed;
-  int tblCapteur1[118], tblCapteur2[118]; //62
-  int tblCapteur[238]; //126
+  int tblCapteur1[GRAPH_W2], tblCapteur2[GRAPH_W2];
+  int tblCapteur[GRAPH_W1];
   int capteur1, capteur2, idxTblCapteur;
   int displayMode;
-  int currentDisplayMode;
   int buttonNotReleased;
 
-  int cptRefresh = 0;
+  bool batteryGaugeFound = false;
 
   void DisplayBanner(void);
   int isButtonPressed(void);
@@ -65,6 +69,7 @@ private:
   void displayAnalogInputs(int channel, int type);
   void joystick(void);
   void refreshDisplay(void);
+  void clearDisplay(void);
   void displayConfig(void);
   void displayBattery(void);
   void displayLicences(void);

@@ -21,75 +21,70 @@
 #include "display.hpp"
 #include <Adafruit_MAX1704X.h>
 
+#define COLOR_SENSOR1 ST77XX_CYAN
+#define COLOR_SENSOR2 ST77XX_MAGENTA
+#define COLOR_AXES ST77XX_WHITE
+#define GRAPH_TOP 2
+#define GRAPH_BOTTOM 110 // y of the X axis
+#define CAPTION_Y 117
+
 Adafruit_MAX17048 lipo;
 int decalage = 120;
 int cptDisplayBatt = 0;
 
 extern BBConfigClass config;
 Adafruit_ST7789 tft = Adafruit_ST7789(TFT_CS, TFT_DC, TFT_RST);
-GFXcanvas16 canvas(240, 135);
-//*********************************************
-//*
-//*       Constructor
-//*
-//*********************************************
+// Off-screen RGB565 framebuffer (240*135*2 = ~64 KB): everything is drawn here, then pushed in one SPI transfer
+GFXcanvas16 canvas(SCREEN_W, SCREEN_H);
+
 BBDisplay::BBDisplay()
 {
 }
 
-//*********************************************
-//*
-//*       Destructor
-//*
-//*********************************************
 BBDisplay::~BBDisplay()
 {
 }
 
 //*********************************************
-//*
 //*       Init
-//*
 //*********************************************
 void BBDisplay::init(void)
 {
-    Serial.println("ESP32S3 TFT  test");
+    Serial.println("ESP32S3 reverse TFT init");
 
-    // turn on backlite
     pinMode(TFT_BACKLITE, OUTPUT);
     digitalWrite(TFT_BACKLITE, HIGH);
 
-    // turn on the TFT / I2C power supply
+    // TFT and I2C (MAX17048) share this power rail
     pinMode(TFT_I2C_POWER, OUTPUT);
     digitalWrite(TFT_I2C_POWER, HIGH);
     delay(10);
 
-    // initialize TFT
-    tft.init(135, 240); // Init ST7789 240x135
-    tft.setRotation(3);
-    canvas.setTextColor(ST77XX_WHITE);
-    canvas.setFont(&FreeSans12pt7b);
+    tft.init(135, 240); // native ST7789 orientation is portrait 135x240
+    tft.setRotation(3); // landscape, buttons on the left
+    tft.fillScreen(ST77XX_BLACK);
 
-    Serial.println(F("Initialized"));
-    if (!lipo.begin())
+    canvas.setTextWrap(false);
+    canvas.setFont(); // built-in 6x8 font: cursor is the top-left corner, like on the OLED
+
+    batteryGaugeFound = lipo.begin();
+    if (!batteryGaugeFound)
     {
-        Serial.println(F("Couldnt find Adafruit MAX17048?\nMake sure a battery is plugged in!"));
-        while (1)
-            delay(10);
+        Serial.println(F("MAX17048 not found (no battery?)"));
     }
-    Serial.print(F("Found MAX17048"));
-    Serial.print(F(" with Chip ID: 0x"));
-    Serial.println(lipo.getChipID(), HEX);
 
-    for (int index = 0; index < 118; index++)
+    for (int index = 0; index < GRAPH_W2; index++)
     {
         tblCapteur1[index] = 0;
         tblCapteur2[index] = 0;
     }
+    for (int index = 0; index < GRAPH_W1; index++)
+    {
+        tblCapteur[index] = 0;
+    }
     idxTblCapteur = 0;
 
     displayMode = 1;
-    currentDisplayMode = displayMode;
 
     pinMode(TFT_BUTTON_A, INPUT_PULLUP);
     pinMode(TFT_BUTTON_B, INPUT_PULLDOWN);
@@ -98,192 +93,136 @@ void BBDisplay::init(void)
     button_A_pressed = 0;
     button_B_pressed = 0;
     button_C_pressed = 0;
+    buttonNotReleased = 0;
 
     scheduler = new BBScheduler(millis(), DISPLAY_DELAY);
 }
 
 //*********************************************
-//*
+//*       clearDisplay / refreshDisplay
+//*       (same semantic as Adafruit_SSD1306)
+//*********************************************
+void BBDisplay::clearDisplay(void)
+{
+    canvas.fillScreen(ST77XX_BLACK);
+}
+
+void BBDisplay::refreshDisplay(void)
+{
+    tft.drawRGBBitmap(0, 0, canvas.getBuffer(), SCREEN_W, SCREEN_H);
+}
+
+//*********************************************
 //*       Display banner
-//*
 //*********************************************
 void BBDisplay::DisplayBanner(void)
 {
-    canvas.setTextWrap(false);
-    canvas.fillScreen(ST77XX_BLACK);
-
-    canvas.setCursor(10, 60);
+    canvas.setTextColor(ST77XX_ORANGE);
+    canvas.setTextSize(4);
+    canvas.setCursor(24, 30);
+    canvas.println(APPLICATION_NAME);
     canvas.setTextColor(ST77XX_WHITE);
     canvas.setTextSize(2);
-    canvas.println(APPLICATION_NAME);
-    canvas.setTextSize(1);
-    canvas.setCursor(15, 100);
+    canvas.setCursor(15, 95);
     canvas.println(config.copyright);
-    tft.drawRGBBitmap(0, 0, canvas.getBuffer(), 240, 135);
-    pinMode(TFT_BACKLITE, OUTPUT);
-    digitalWrite(TFT_BACKLITE, HIGH);
 }
 
 //*********************************************
-//*
 //*       isButtonPressed
-//*
 //*********************************************
 int BBDisplay::isButtonPressed(void)
 {
-    // read displayer buttons
-    int button_A = !digitalRead(TFT_BUTTON_A);
-    int button_B = digitalRead(TFT_BUTTON_B);
-    int button_C = !digitalRead(TFT_BUTTON_C);
+    int button_A = (digitalRead(TFT_BUTTON_A) == LOW);
+    int button_B = (digitalRead(TFT_BUTTON_B) == HIGH);
+    int button_C = (digitalRead(TFT_BUTTON_C) == HIGH);
 
-    if (button_A != 0) // not pressed
+    if (button_A != button_A_pressed)
     {
-        if (button_A_pressed == 0)
-        {
-            Serial.println("Button A pressed");
-            button_A_pressed = 1;
-        }
+        button_A_pressed = button_A;
+        Serial.println(button_A ? "Button A pressed" : "Button A released");
     }
-    else
+    if (button_B != button_B_pressed)
     {
-        if (button_A_pressed == 1)
-        {
-            Serial.println("Button A released");
-            button_A_pressed = 0;
-        }
+        button_B_pressed = button_B;
+        Serial.println(button_B ? "Button B pressed" : "Button B released");
+    }
+    if (button_C != button_C_pressed)
+    {
+        button_C_pressed = button_C;
+        Serial.println(button_C ? "Button C pressed" : "Button C released");
     }
 
-    if (button_B)
-    {
-        if (button_B_pressed == 0)
-        {
-            Serial.println("Button B pressed");
-            button_B_pressed = 1;
-        }
-    }
-    else
-    {
-        if (button_B_pressed == 1)
-        {
-            Serial.println("Button B released");
-            button_B_pressed = 0;
-        }
-    }
-
-    if (button_C == 0)
-    {
-        if (button_C_pressed == 0)
-        {
-            Serial.println("Button C pressed");
-            button_C_pressed = 1;
-        }
-    }
-    else
-    {
-        if (button_C_pressed == 1)
-        {
-            Serial.println("Button C released");
-            button_C_pressed = 0;
-        }
-    }
-    if (button_A_pressed == 1 || button_B_pressed == 1 || button_C_pressed == 1)
-    {
-        return 1;
-    }
-
-    return 0;
+    return (button_A_pressed || button_B_pressed || button_C_pressed) ? 1 : 0;
 }
 
 //*********************************************
-//*
 //*       displayAxes
-//*
 //*********************************************
 void BBDisplay::displayAxes(int type)
 {
-    // type =>
-    //  0 : 2 sensors
-    //  1 : sensor 1 only
-    //  2 : sensor 2 only
-
-    canvas.setTextSize(1);
-    canvas.setTextColor(ST77XX_WHITE);
-    int PosLegende = 125;
+    // type => 0 : 2 sensors, 1 : sensor 1 only, 2 : sensor 2 only
+    canvas.setTextSize(2);
     int x0 = 0;
-    int y0 = 0;
-    int x1 = 120;
-    int y1 = 90;
+    int x1 = GRAPH_W2 + 1;
 
     switch (type)
     {
     case 0:
-        // display caption for sensor 1
-
-        canvas.setCursor(5, PosLegende);
+        canvas.setTextColor(COLOR_SENSOR1);
+        canvas.setCursor(5, CAPTION_Y);
         canvas.print(getTranslatedString(KEY_SENSOR));
         canvas.print("1");
-        // display caption for sensor 2
-        canvas.setCursor(120 + 5, PosLegende);
+        canvas.setTextColor(COLOR_SENSOR2);
+        canvas.setCursor(decalage + 5, CAPTION_Y);
         canvas.print(getTranslatedString(KEY_SENSOR));
         canvas.print("2");
-        canvas.drawFastVLine(x0, y0, y1 - y0, ST77XX_YELLOW);
 
-        canvas.drawLine(x0, y0, x0, y1, ST77XX_WHITE);
-        canvas.drawLine(x0, y1, x1 - 2, y1, ST77XX_WHITE);
-
-        canvas.drawLine(x0 + decalage, y0, x0 + decalage, y1, ST77XX_WHITE);
-        canvas.drawLine(x0 + decalage, y1, x1 + decalage - 2, y1, ST77XX_WHITE);
+        canvas.drawFastVLine(x0, GRAPH_TOP, GRAPH_BOTTOM - GRAPH_TOP, COLOR_AXES);
+        canvas.drawFastHLine(x0, GRAPH_BOTTOM, x1 - x0, COLOR_AXES);
+        canvas.drawFastVLine(x0 + decalage, GRAPH_TOP, GRAPH_BOTTOM - GRAPH_TOP, COLOR_AXES);
+        canvas.drawFastHLine(x0 + decalage, GRAPH_BOTTOM, x1 - x0, COLOR_AXES);
         break;
     case 1:
     case 2:
-        x1 = 120 + decalage;
-        // display caption for selected sensor
-        canvas.setCursor(50, PosLegende);
+        canvas.setTextColor(type == 1 ? COLOR_SENSOR1 : COLOR_SENSOR2);
+        canvas.setCursor(80, CAPTION_Y);
         canvas.print(getTranslatedString(KEY_SENSOR));
         canvas.print(type);
-        canvas.drawLine(x0, y0, x0, y1, ST77XX_WHITE);
-        canvas.drawLine(x0, y1, x1 - 2, y1, ST77XX_WHITE);
+        canvas.drawFastVLine(x0, GRAPH_TOP, GRAPH_BOTTOM - GRAPH_TOP, COLOR_AXES);
+        canvas.drawFastHLine(x0, GRAPH_BOTTOM, SCREEN_W - x0, COLOR_AXES);
         break;
     }
-    tft.drawRGBBitmap(0, 0, canvas.getBuffer(), 240, 135);
 }
 
 //*********************************************
-//*
 //*       capteurs
-//*
 //*********************************************
 void BBDisplay::capteurs(int type)
 {
     genericSensor.getAnalogInputs(&capteur1, &capteur2);
     displayAxes(type);
 
+    // wrap before writing to stay inside the buffers
+    int size = (type == 0) ? GRAPH_W2 : GRAPH_W1;
+    if (idxTblCapteur >= size)
+    {
+        idxTblCapteur = 0;
+    }
+
     switch (type)
     {
     case 0:
         tblCapteur1[idxTblCapteur] = capteur1;
         tblCapteur2[idxTblCapteur] = capteur2;
-        if (idxTblCapteur >= 118)
-        {
-            idxTblCapteur = 0;
-        }
         displayAnalogInputs(0, type);
         displayAnalogInputs(1, type);
         break;
     case 1:
         tblCapteur[idxTblCapteur] = capteur1;
-        if (idxTblCapteur >= 238)
-        {
-            idxTblCapteur = 0;
-        }
         displayAnalogInputs(0, type);
         break;
     case 2:
         tblCapteur[idxTblCapteur] = capteur2;
-        if (idxTblCapteur >= 238)
-        {
-            idxTblCapteur = 0;
-        }
         displayAnalogInputs(1, type);
         break;
     }
@@ -291,62 +230,38 @@ void BBDisplay::capteurs(int type)
 }
 
 //*********************************************
-//*
 //*       displayAnalogInputs
-//*
 //*********************************************
 void BBDisplay::displayAnalogInputs(int channel, int type)
 {
-    int posX, posY;
+    uint16_t color = (channel == 0) ? COLOR_SENSOR1 : COLOR_SENSOR2;
+    int offsetX = (type == 0 && channel == 1) ? decalage : 0;
+    int size = (type == 0) ? GRAPH_W2 : GRAPH_W1;
+    int *values = (type == 0) ? (channel == 0 ? tblCapteur1 : tblCapteur2) : tblCapteur;
 
-    switch (type)
+    int prevY = -1;
+    for (int index = 0; index < size; index++)
     {
-    case 0:
-        for (int index = 0; index < 118; index++)
+        int value = constrain(values[index], 0, 1023);
+        int posY = map(value, 0, 1023, GRAPH_BOTTOM - 1, GRAPH_TOP);
+        int posX = offsetX + index + 1;
+        // join consecutive samples to get a continuous curve
+        if (prevY >= 0 && index != idxTblCapteur)
         {
-            if (channel == 0)
-            {
-                posX = index + 1;
-                posY = map(tblCapteur1[index], 0, 1023, 80, 20);
-            }
-            else
-            {
-                posX = index + 1 + decalage;
-                posY = map(tblCapteur2[index], 0, 1023, 88, 10);
-            }
-            tft.drawPixel(posX, posY, ST77XX_BLUE);
+            canvas.drawLine(posX - 1, prevY, posX, posY, color);
         }
-        break;
-    case 1:
-    case 2:
-        for (int index = 0; index < 238; index++)
+        else
         {
-            posX = index + 1;
-            posY = map(tblCapteur[index], 0, 1023, 88, 10);
-            tft.drawPixel(posX, posY, ST77XX_GREEN);
+            canvas.drawPixel(posX, posY, color);
         }
-        break;
+        prevY = posY;
     }
+    // current write position marker
+    canvas.drawFastVLine(offsetX + idxTblCapteur + 1, GRAPH_TOP, GRAPH_BOTTOM - GRAPH_TOP, 0x4208);
 }
 
 //*********************************************
-//*
-//*       refreshDisplay
-//*
-//*********************************************
-void BBDisplay::refreshDisplay()
-{
-    if (cptRefresh++ > 5)
-    {
-        canvas.fillScreen(ST77XX_BLACK);
-        cptRefresh = 0;
-    }
-}
-
-//*********************************************
-//*
 //*       joystick
-//*
 //*********************************************
 void BBDisplay::joystick()
 {
@@ -354,286 +269,261 @@ void BBDisplay::joystick()
     int btDroit = digitalRead(config.digitalInput[0]);
     int btBas = digitalRead(config.digitalInput[2]);
     int btHaut = digitalRead(config.digitalInput[3]);
-    // int btGauche = digitalRead(11);
-    // int btDroit = digitalRead(A5);
-    // int btBas = digitalRead(12);
-    // int btHaut = digitalRead(13);
 
-    char blancs[25] = "                    ";
-    char titre[19] = "  Joystick   ";
-    canvas.setTextSize(1);
+    canvas.setTextSize(2);
     canvas.setTextColor(ST77XX_WHITE);
-    canvas.setCursor(0, 40);
+    canvas.setCursor(5, 60);
+    canvas.print("Joystick");
 
-    canvas.print(blancs);
-    canvas.print("   [");
-    if (btHaut == 0)
-        canvas.print("*");
-    else
-        canvas.print(" ");
-    canvas.println("]");
-
-    canvas.print(titre);
-
-    canvas.print("[");
-    if (btGauche == 0)
-        canvas.print("*");
-    else
-        canvas.print(" ");
-    canvas.print("]");
-    canvas.print("     [");
-    if (btDroit == 0)
-        canvas.print("*");
-    else
-        canvas.print(" ");
-    canvas.println("]");
-
-    canvas.print(blancs);
-    canvas.print("   [");
-    if (btBas == 0)
-        canvas.print("*");
-    else
-        canvas.print(" ");
-    canvas.print("]");
-    tft.drawRGBBitmap(0, 0, canvas.getBuffer(), 240, 135);
+    // cross of 4 squares, filled when the input is active (LOW)
+    const int size = 30;
+    const int cx = 170;
+    const int cy = 67;
+    struct
+    {
+        int x, y, state;
+    } keys[4] = {
+        {cx - size / 2, cy - size / 2 - size - 4, btHaut},
+        {cx - size / 2 - size - 4, cy - size / 2, btGauche},
+        {cx + size / 2 + 4, cy - size / 2, btDroit},
+        {cx - size / 2, cy + size / 2 + 4, btBas},
+    };
+    for (int i = 0; i < 4; i++)
+    {
+        if (keys[i].state == 0)
+        {
+            canvas.fillRect(keys[i].x, keys[i].y, size, size, ST77XX_GREEN);
+        }
+        canvas.drawRect(keys[i].x, keys[i].y, size, size, ST77XX_WHITE);
+    }
 }
 
 //*********************************************
-//*
 //*       displayConfig
-//*
 //*********************************************
 void BBDisplay::displayConfig()
 {
-    canvas.setTextSize(1);
-    canvas.setTextColor(ST77XX_WHITE);
-    canvas.setCursor(0, 30);
+    canvas.setTextSize(2);
+    canvas.setCursor(0, 5);
+    canvas.setTextColor(ST77XX_ORANGE);
     canvas.println(getTranslatedString(KEY_SETTINGS));
-    canvas.print("BTLE : ");
+    canvas.setTextColor(ST77XX_WHITE);
+    canvas.println();
+    canvas.println("BTLE Name : ");
     canvas.println(config.btleDeviceName);
-    canvas.print(getTranslatedString(KEY_ANALOG_INPUTS));
-    canvas.println(config.analogInput[0]); // todo: fix this
+    canvas.println();
     canvas.print(getTranslatedString(KEY_VERSION));
     canvas.println(VERSION_BBox);
-    tft.drawRGBBitmap(0, 0, canvas.getBuffer(), 240, 135);
 }
 
 //*********************************************
-//*
 //*       displayBattery
-//*
 //*********************************************
 void BBDisplay::displayBattery()
 {
     canvas.setTextSize(2);
-    canvas.setTextColor(ST77XX_BLUE);
-    canvas.setCursor(0, 45);
+    canvas.setCursor(0, 5);
+    canvas.setTextColor(ST77XX_ORANGE);
     canvas.println(getTranslatedString(KEY_BATTERY));
     canvas.setTextColor(ST77XX_WHITE);
-    canvas.setTextSize(2);
-    float charge = lipo.cellVoltage();
-    canvas.print(charge, 1);
-    canvas.print(" V   ");
-    canvas.setTextSize(2);
-    charge = 4.03;
-    if (charge < 3.8)
+    canvas.setCursor(0, 35);
+
+    if (!batteryGaugeFound)
     {
-        canvas.setTextColor(ST77XX_RED);
-        canvas.println("(!)");
-    }
-    else if (charge < 4.0)
-    {
-        canvas.setTextColor(ST77XX_YELLOW);
-        canvas.println("(!)");
-    }
-    else
-    {
-        canvas.setTextColor(ST77XX_GREEN);
-        canvas.println("(ok)");
+        canvas.println("N/A");
+        return;
     }
 
-    tft.drawRGBBitmap(0, 0, canvas.getBuffer(), 240, 135);
+    float vbat = lipo.cellVoltage();
+    int charge = constrain((int)lipo.cellPercent(), 0, 100);
+    canvas.print("Vbat = ");
+    canvas.print(vbat, 2);
+    canvas.print("V (");
+    canvas.print(charge);
+    canvas.println("%)");
+
+    uint16_t color = ST77XX_GREEN;
+    if (charge < 20)
+    {
+        color = ST77XX_RED;
+    }
+    else if (charge < 50)
+    {
+        color = ST77XX_YELLOW;
+    }
+    const int x = 10, y = 70, w = 200, h = 40;
+    canvas.drawRect(x, y, w, h, ST77XX_WHITE);
+    canvas.fillRect(x + w, y + h / 4, 8, h / 2, ST77XX_WHITE); // battery terminal
+    canvas.fillRect(x + 3, y + 3, (w - 6) * charge / 100, h - 6, color);
 }
 
 //*********************************************
-//*
 //*       displayLicences
-//*
 //*********************************************
 void BBDisplay::displayLicences()
 {
-    canvas.setTextSize(1);
+    canvas.setTextSize(2);
     canvas.setTextColor(ST77XX_WHITE);
-    canvas.setCursor(0, 30);
+    canvas.setCursor(0, 20);
     canvas.println(getTranslatedString(KEY_LICENCE));
-    tft.drawRGBBitmap(0, 0, canvas.getBuffer(), 240, 135);
 }
 
 //*********************************************
-//*
 //*       update
-//*
+//*       Same state machine as ADA_OLED_FEATHERWING
 //*********************************************
 void BBDisplay::update(void)
 {
     switch (displayMode)
     {
     case 0:
+    case 30:
     case 32:
     case 36:
-        // nothing to display
-        break;
+        // static screen already displayed
+        return;
     case 1:
+        clearDisplay();
         DisplayBanner();
         displayMode = 0;
         break;
     case 20:
+        idxTblCapteur = 0;
         displayMode = 21;
-        tft.fillScreen(ST77XX_BLACK);
-        break;
+        return;
     case 21:
-        capteurs(0);
+        clearDisplay();
+        capteurs(0); // 2 analog inputs
         break;
     case 22:
+        idxTblCapteur = 0;
         displayMode = 23;
-        canvas.fillScreen(ST77XX_BLACK);
-        break;
+        return;
     case 23:
-        capteurs(1);
+        clearDisplay();
+        capteurs(1); // first analog input
         break;
     case 24:
+        idxTblCapteur = 0;
         displayMode = 25;
-        canvas.fillScreen(ST77XX_BLACK);
-        break;
+        return;
     case 25:
-        capteurs(2);
+        clearDisplay();
+        capteurs(2); // second analog input
         break;
     case 26:
         displayMode = 27;
-        canvas.fillScreen(ST77XX_BLACK);
-        break;
+        return;
     case 27:
-        joystick();
-        break;
-    case 30:
-        canvas.fillScreen(ST77XX_BLACK);
-        displayMode = 31;
+        clearDisplay();
+        joystick(); // 4 digital inputs
         break;
     case 31:
+        clearDisplay();
         displayConfig();
         displayMode = 32;
         break;
     case 33:
-        tft.fillScreen(ST77XX_BLACK);
+        clearDisplay();
         displayBattery();
         cptDisplayBatt = 0;
         displayMode = 34;
         break;
     case 34:
-        if (cptDisplayBatt++ > 50)
+        if (cptDisplayBatt++ <= 50)
         {
-            displayBattery();
-            cptDisplayBatt = 0;
+            return;
         }
+        clearDisplay();
+        displayBattery();
+        cptDisplayBatt = 0;
         break;
     case 35:
-        tft.fillScreen(ST77XX_BLACK);
+        clearDisplay();
         displayLicences();
         displayMode = 36;
         break;
     default:
         Serial.println("Unknown display mode");
         displayMode = 0;
+        return;
     }
-    currentDisplayMode = displayMode;
     refreshDisplay();
 }
 
 //*********************************************
-//*
-//*       chackButtons
-//*
+//*       checkButtons
 //*********************************************
 void BBDisplay::checkButtons(void)
 {
     int buttonPressed = isButtonPressed();
 
-    if (buttonPressed != 0)
-    {
-        if (buttonNotReleased == 0)
-        {
-            switch (displayMode)
-            {
-            }
-            if (button_A_pressed == 1)
-            {
-                displayMode = 1;
-            }
-            if (button_B_pressed == 1)
-            {
-                switch (displayMode)
-                {
-                case 21: // Display capteur 1 curve
-                    displayMode = 22;
-                    break;
-                case 23: // Display capteur 2 curve
-                    displayMode = 24;
-                    break;
-                case 25: // Display joystick
-                    displayMode = 26;
-                    break;
-                default: // Display 2 capteurs curves
-                    displayMode = 20;
-                }
-            }
-            if (button_C_pressed == 1)
-            {
-                switch (displayMode)
-                {
-                case 30: // nothing to do
-                case 31: // nothing to do
-                case 33: // nothing to do
-                case 35: // nothing to do
-                    break;
-                case 32: // display 1st screen (Parameters)
-                    displayMode = 33;
-                    break;
-                case 34: // display 2nd screen (Battery)
-                    displayMode = 35;
-                    break;
-                case 36: // display 3rd screen (Licences)
-                    displayMode = 31;
-                    break;
-                default: // first press of C button
-                    displayMode = 30;
-                    break;
-                }
-            }
-            buttonNotReleased = 1;
-        }
-    }
-    else
+    if (buttonPressed == 0)
     {
         buttonNotReleased = 0;
+        return;
+    }
+    if (buttonNotReleased != 0)
+    {
+        return;
+    }
+    buttonNotReleased = 1;
+
+    if (button_A_pressed == 1)
+    {
+        displayMode = 1;
+        Serial.println("Banner screen");
+    }
+    if (button_B_pressed == 1)
+    {
+        switch (displayMode)
+        {
+        case 21: // Display capteur 1 curve
+            displayMode = 22;
+            break;
+        case 23: // Display capteur 2 curve
+            displayMode = 24;
+            break;
+        case 25: // Display joystick
+            displayMode = 26;
+            break;
+        default: // Display 2 capteurs curves
+            displayMode = 20;
+        }
+    }
+    if (button_C_pressed == 1)
+    {
+        switch (displayMode)
+        {
+        case 31: // nothing to do
+        case 33:
+        case 35:
+            break;
+        case 32: // display 2nd screen (Battery)
+            displayMode = 33;
+            break;
+        case 34: // display 3rd screen (Licences)
+            displayMode = 35;
+            break;
+        case 36: // back to 1st screen (Parameters)
+            displayMode = 31;
+            break;
+        default: // first press of C button
+            displayMode = 31;
+            break;
+        }
     }
 }
 
-//
-//*
+//*********************************************
 //*       getTranslatedString
-//*
 //*********************************************
 String BBDisplay::getTranslatedString(int key)
 {
-    // get the translated value of string identified by the key
     String language = config.language;
     if (language.equals("FR"))
     {
         return FR_Strings[key];
-    }
-    else if (language.equals("EN"))
-    {
-        return EN_Strings[key];
     }
     else if (language.equals("ES"))
     {
