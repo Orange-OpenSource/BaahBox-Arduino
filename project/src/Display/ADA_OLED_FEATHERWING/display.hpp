@@ -24,9 +24,7 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-#include "Sensors/genericSensor.hpp"
-#include "Config/BBConfig.hpp"
-#include "Display/commonDisplay.hpp"
+#include "Display/displayBase.hpp"
 
 #include "tools.hpp"
 
@@ -66,50 +64,30 @@
 #define WIRE Wire
 #define OLED_WIDTH 128
 #define OLED_HEIGHT 32
-#define GRAPH_W2 62  // width of one graph when 2 sensors are displayed
-#define GRAPH_W1 126 // width of the graph when 1 sensor is displayed
-#define FRAME_DIVIDER 6 // dynamic screens are pushed every FRAME_DIVIDER scheduler ticks
+#define GRAPH_W2 62     // width of one graph when 2 sensors are displayed
+#define GRAPH_W1 126    // width of the graph when 1 sensor is displayed
+#define FRAME_DIVIDER 6 // I2C is slow: dynamic screens are pushed every 6 ticks
 
-extern genericSensorClass genericSensor;
-
-class BBDisplay
+class BBDisplay : public BBDisplayBase
 {
 public:
   BBDisplay(void);
-  ~BBDisplay();
-  void init(void);
-  void checkButtons(void);
-  void update(void);
-  BBScheduler *scheduler;
+
+protected:
+  void initHardware(void) override;
+  void readButtons(int &a, int &b, int &c) override;
+  void clear(void) override;
+  void push(void) override;
+  void drawBanner(void) override;
+  void drawCurves(int type) override;
+  void drawJoystick(int up, int down, int left, int right) override;
+  void drawSettings(void) override;
+  void drawBattery(void) override;
+  void drawLicence(void) override;
 
 private:
-  int button_A_pressed;
-  int button_B_pressed;
-  int button_C_pressed;
-  int tblCapteur1[GRAPH_W2], tblCapteur2[GRAPH_W2];
-  int tblCapteur[GRAPH_W1];
-  int capteur1, capteur2, idxTblCapteur;
-  int displayMode;
-  int buttonNotReleased;
-
-  int cptRefresh = 0;
-  bool dirty = false; // true when the buffer has changed and must be pushed
-
   Adafruit_SSD1306 oled;
-
-  void DisplayBanner(void);
-  int isButtonPressed(void);
-  void displayAxes(int type);
-  void sampleSensors(int type);
-  void capteurs(int type);
-  void displayAnalogInputs(int channel, int type);
-  void joystick(void);
-  void refreshDisplay(void);
-  void displayBattery(void);
-
-  void displayConfig(void);
-  void displayLicences(void);
-  const char *getTranslatedString(int key);
+  void drawCurve(int type, int channel, int offsetX);
 };
 
 #endif /* display_hpp */

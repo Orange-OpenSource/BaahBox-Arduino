@@ -23,10 +23,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h> // Hardware-specific library for ST7789 display
 #include <SPI.h>
-
-#include "Sensors/genericSensor.hpp"
-#include "Config/BBConfig.hpp"
-#include "Display/commonDisplay.hpp"
+#include "Display/displayBase.hpp"
 
 // Reverse TFT front buttons: D0 is active LOW (pull-up), D1/D2 are active HIGH (pull-down)
 #define TFT_BUTTON_A 0
@@ -35,45 +32,30 @@
 
 #define SCREEN_W 240
 #define SCREEN_H 135
-#define GRAPH_W2 118 // width of one graph when 2 sensors are displayed
-#define GRAPH_W1 238 // width of the graph when 1 sensor is displayed
+#define GRAPH_W2 118    // width of one graph when 2 sensors are displayed
+#define GRAPH_W1 238    // width of the graph when 1 sensor is displayed
+#define FRAME_DIVIDER 1 // SPI is fast: dynamic screens are pushed every tick
 
-extern genericSensorClass genericSensor;
-
-class BBDisplay
+class BBDisplay : public BBDisplayBase
 {
 public:
   BBDisplay(void);
-  ~BBDisplay();
-  void init(void);
-  void checkButtons(void);
-  void update(void);
-  BBScheduler *scheduler;
+
+protected:
+  void initHardware(void) override;
+  void readButtons(int &a, int &b, int &c) override;
+  void clear(void) override;
+  void push(void) override;
+  void drawBanner(void) override;
+  void drawCurves(int type) override;
+  void drawJoystick(int up, int down, int left, int right) override;
+  void drawSettings(void) override;
+  void drawBattery(void) override;
+  void drawLicence(void) override;
 
 private:
-  int button_A_pressed;
-  int button_B_pressed;
-  int button_C_pressed;
-  int tblCapteur1[GRAPH_W2], tblCapteur2[GRAPH_W2];
-  int tblCapteur[GRAPH_W1];
-  int capteur1, capteur2, idxTblCapteur;
-  int displayMode;
-  int buttonNotReleased;
-
   bool batteryGaugeFound = false;
-
-  void DisplayBanner(void);
-  int isButtonPressed(void);
-  void displayAxes(int type);
-  void capteurs(int type);
-  void displayAnalogInputs(int channel, int type);
-  void joystick(void);
-  void refreshDisplay(void);
-  void clearDisplay(void);
-  void displayConfig(void);
-  void displayBattery(void);
-  void displayLicences(void);
-  const char *getTranslatedString(int key);
+  void drawCurve(int type, int channel, int offsetX, uint16_t color);
 };
 
 #endif /* display_hpp */
