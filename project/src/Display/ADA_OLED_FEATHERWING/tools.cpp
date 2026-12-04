@@ -16,7 +16,6 @@
 
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <http://www.gnu.org/licenses/>.
-
 #include <Arduino.h>
 #include "display.hpp"
 
@@ -25,13 +24,20 @@
 //*       getVbat
 //*
 //*********************************************
+#if defined(PIN_VBAT) // nRF52840 Feather: dedicated VBAT pin, 3.6V internal reference
+#define VBATPIN PIN_VBAT
+#define VBAT_REF 3.6
+#else // Feather M0: VBAT on A7 (shared with BUTTON_A / D9), 3.3V reference
 #define VBATPIN A7
+#define VBAT_REF 3.3
+#endif
+
 float getVbat(void)
 {
   float measuredvbat = analogRead(VBATPIN);
-  measuredvbat *= 2;    // we divided by 2, so multiply back
-  measuredvbat *= 3.3;  // Multiply by 3.3V, our reference voltage
-  measuredvbat /= 1024; // convert to voltage
+  measuredvbat *= 2;        // divided by 2 on the board, multiply back
+  measuredvbat *= VBAT_REF; // reference voltage
+  measuredvbat /= 1024;     // 10-bit ADC
 
   solveButtonConflict();
   return measuredvbat;
@@ -39,8 +45,10 @@ float getVbat(void)
 
 void solveButtonConflict(void)
 {
-  // to solve conflict issue between battery input and BUTTON_A input
+#if !defined(PIN_VBAT)
+  // A7 and BUTTON_A share the same pin on the M0: restore the button input
   pinMode(BUTTON_A, OUTPUT);
   digitalWrite(BUTTON_A, HIGH);
-  pinMode(BUTTON_A, INPUT);
+  pinMode(BUTTON_A, INPUT_PULLUP);
+#endif
 }

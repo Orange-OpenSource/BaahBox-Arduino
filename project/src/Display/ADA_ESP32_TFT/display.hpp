@@ -73,7 +73,7 @@ private:
   void displayConfig(void);
   void displayBattery(void);
   void displayLicences(void);
-  String getTranslatedString(int key);
+  const char *getTranslatedString(int key);
 };
 
 #endif /* display_hpp */

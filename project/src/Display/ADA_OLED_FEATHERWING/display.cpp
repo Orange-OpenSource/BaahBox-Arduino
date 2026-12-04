@@ -26,44 +26,24 @@ int cptDisplayBatt = 0;
 
 extern BBConfigClass config;
 
-//*********************************************
-//*
-//*       Constructor
-//*
-//*********************************************
-BBDisplay::BBDisplay()
+BBDisplay::BBDisplay() : oled(OLED_WIDTH, OLED_HEIGHT, &WIRE)
 {
-    oled = Adafruit_SSD1306(128, 32, &WIRE);
 }
 
-//*********************************************
-//*
-//*       Destructor
-//*
-//*********************************************
 BBDisplay::~BBDisplay()
 {
 }
 
 //*********************************************
-//*
 //*       Init
-//*
 //*********************************************
 void BBDisplay::init(void)
 {
-    Serial.println("OLED FeatherWing test");
+    Serial.println("OLED FeatherWing init");
     oled.begin(SSD1306_SWITCHCAPVCC, 0x3C); // Address 0x3C for 128x32
+    // SSD1306 supports fast mode: a full frame push drops from ~45 ms to ~12 ms
+    WIRE.setClock(400000);
 
-    Serial.println("OLED begun");
-
-    // Show image buffer on the display hardware.
-    // Since the buffer is intialized with an Adafruit splashscreen
-    // internally, this will display the splashscreen.
-    // display.display();
-    delay(1000);
-
-    // Clear the buffer.
     oled.clearDisplay();
     oled.display();
 
@@ -71,10 +51,14 @@ void BBDisplay::init(void)
     pinMode(BUTTON_B, INPUT_PULLUP);
     pinMode(BUTTON_C, INPUT_PULLUP);
 
-    for (int index = 0; index < 62; index++)
+    for (int index = 0; index < GRAPH_W2; index++)
     {
         tblCapteur1[index] = 0;
         tblCapteur2[index] = 0;
+    }
+    for (int index = 0; index < GRAPH_W1; index++)
+    {
+        tblCapteur[index] = 0;
     }
     idxTblCapteur = 0;
 
@@ -83,14 +67,13 @@ void BBDisplay::init(void)
     button_A_pressed = 0;
     button_B_pressed = 0;
     button_C_pressed = 0;
+    buttonNotReleased = 0;
 
     scheduler = new BBScheduler(millis(), DISPLAY_DELAY);
 }
 
 //*********************************************
-//*
 //*       Display banner
-//*
 //*********************************************
 void BBDisplay::DisplayBanner(void)
 {
@@ -104,87 +87,40 @@ void BBDisplay::DisplayBanner(void)
 }
 
 //*********************************************
-//*
 //*       isButtonPressed
-//*
+//*       FeatherWing buttons are active LOW
 //*********************************************
 int BBDisplay::isButtonPressed(void)
 {
-    // read displayer buttons
-    int button_A = digitalRead(BUTTON_A);
-    int button_B = digitalRead(BUTTON_B);
-    int button_C = digitalRead(BUTTON_C);
+    int button_A = (digitalRead(BUTTON_A) == LOW);
+    int button_B = (digitalRead(BUTTON_B) == LOW);
+    int button_C = (digitalRead(BUTTON_C) == LOW);
 
-    if (button_A == 0)
+    if (button_A != button_A_pressed)
     {
-        if (button_A_pressed == 0)
-        {
-            Serial.println("Button A pressed");
-            button_A_pressed = 1;
-        }
+        button_A_pressed = button_A;
+        Serial.println(button_A ? "Button A pressed" : "Button A released");
     }
-    else
+    if (button_B != button_B_pressed)
     {
-        if (button_A_pressed == 1)
-        {
-            Serial.println("Button A released");
-            button_A_pressed = 0;
-        }
+        button_B_pressed = button_B;
+        Serial.println(button_B ? "Button B pressed" : "Button B released");
+    }
+    if (button_C != button_C_pressed)
+    {
+        button_C_pressed = button_C;
+        Serial.println(button_C ? "Button C pressed" : "Button C released");
     }
 
-    if (button_B == 0)
-    {
-        if (button_B_pressed == 0)
-        {
-            Serial.println("Button B pressed");
-            button_B_pressed = 1;
-        }
-    }
-    else
-    {
-        if (button_B_pressed == 1)
-        {
-            Serial.println("Button B released");
-            button_B_pressed = 0;
-        }
-    }
-
-    if (button_C == 0)
-    {
-        if (button_C_pressed == 0)
-        {
-            Serial.println("Button C pressed");
-            button_C_pressed = 1;
-        }
-    }
-    else
-    {
-        if (button_C_pressed == 1)
-        {
-            Serial.println("Button C released");
-            button_C_pressed = 0;
-        }
-    }
-    if (button_A_pressed == 1 || button_B_pressed == 1 || button_C_pressed == 1)
-    {
-        return 1;
-    }
-
-    return 0;
+    return (button_A_pressed || button_B_pressed || button_C_pressed) ? 1 : 0;
 }
 
 //*********************************************
-//*
 //*       displayAxes
-//*
 //*********************************************
 void BBDisplay::displayAxes(int type)
 {
-    // type =>
-    //  0 : 2 sensors
-    //  1 : sensor 1 only
-    //  2 : sensor 2 only
-
+    // type => 0 : 2 sensors, 1 : sensor 1 only, 2 : sensor 2 only
     oled.setTextSize(1);
     oled.setTextColor(WHITE);
     int PosLegende = 25;
@@ -196,11 +132,9 @@ void BBDisplay::displayAxes(int type)
     switch (type)
     {
     case 0:
-        // display caption for sensor 1
         oled.setCursor(5, PosLegende);
         oled.print(getTranslatedString(KEY_SENSOR));
         oled.print("1");
-        // display caption for sensor 2
         oled.setCursor(64 + 5, PosLegende);
         oled.print(getTranslatedString(KEY_SENSOR));
         oled.print("2");
@@ -214,7 +148,6 @@ void BBDisplay::displayAxes(int type)
     case 1:
     case 2:
         x1 = 64 + decalage;
-        // display caption for selected sensor
         oled.setCursor(50, PosLegende);
         oled.print(getTranslatedString(KEY_SENSOR));
         oled.print(type);
@@ -225,104 +158,88 @@ void BBDisplay::displayAxes(int type)
 }
 
 //*********************************************
-//*
-//*       capteurs
-//*
+//*       sampleSensors
+//*       Called on every tick so the curve speed does not depend on the push rate
 //*********************************************
-void BBDisplay::capteurs(int type)
+void BBDisplay::sampleSensors(int type)
 {
     genericSensor.getAnalogInputs(&capteur1, &capteur2);
-    displayAxes(type);
+
+    // wrap before writing to stay inside the buffers
+    int size = (type == 0) ? GRAPH_W2 : GRAPH_W1;
+    if (idxTblCapteur >= size)
+    {
+        idxTblCapteur = 0;
+    }
 
     switch (type)
     {
     case 0:
         tblCapteur1[idxTblCapteur] = capteur1;
         tblCapteur2[idxTblCapteur] = capteur2;
-        if (idxTblCapteur >= 62)
-        {
-            idxTblCapteur = 0;
-        }
-        displayAnalogInputs(0, type);
-        displayAnalogInputs(1, type);
         break;
     case 1:
         tblCapteur[idxTblCapteur] = capteur1;
-        if (idxTblCapteur >= 126)
-        {
-            idxTblCapteur = 0;
-        }
-        displayAnalogInputs(0, type);
         break;
     case 2:
         tblCapteur[idxTblCapteur] = capteur2;
-        if (idxTblCapteur >= 126)
-        {
-            idxTblCapteur = 0;
-        }
-        displayAnalogInputs(1, type);
         break;
     }
     idxTblCapteur++;
 }
 
 //*********************************************
-//*
-//*       displayAnalogInputs
-//*
+//*       capteurs
 //*********************************************
-void BBDisplay::displayAnalogInputs(int channel, int type)
+void BBDisplay::capteurs(int type)
 {
-    int posX, posY;
-
+    displayAxes(type);
     switch (type)
     {
     case 0:
-        for (int index = 0; index < 62; index++)
-        {
-            if (channel == 0)
-            {
-                posX = index + 1;
-                posY = map(tblCapteur1[index], 0, 1023, 22, 0);
-            }
-            else
-            {
-                posX = index + 1 + decalage;
-                posY = map(tblCapteur2[index], 0, 1023, 22, 0);
-            }
-            oled.drawPixel(posX, posY, WHITE);
-        }
+        displayAnalogInputs(0, type);
+        displayAnalogInputs(1, type);
         break;
     case 1:
+        displayAnalogInputs(0, type);
+        break;
     case 2:
-        for (int index = 0; index < 126; index++)
-        {
-            posX = index + 1;
-            posY = map(tblCapteur[index], 0, 1023, 22, 0);
-            oled.drawPixel(posX, posY, WHITE);
-        }
+        displayAnalogInputs(1, type);
         break;
     }
 }
 
 //*********************************************
-//*
+//*       displayAnalogInputs
+//*********************************************
+void BBDisplay::displayAnalogInputs(int channel, int type)
+{
+    int size = (type == 0) ? GRAPH_W2 : GRAPH_W1;
+    int offsetX = (type == 0 && channel == 1) ? decalage : 0;
+    int *values = (type == 0) ? (channel == 0 ? tblCapteur1 : tblCapteur2) : tblCapteur;
+
+    for (int index = 0; index < size; index++)
+    {
+        int posY = map(values[index], 0, 1023, 22, 0);
+        oled.drawPixel(offsetX + index + 1, posY, WHITE);
+    }
+}
+
+//*********************************************
 //*       refreshDisplay
-//*
+//*       Push the buffer over I2C only when it has changed
 //*********************************************
 void BBDisplay::refreshDisplay()
 {
-    if (cptRefresh++ > 5)
+    if (dirty)
     {
         oled.display();
-        cptRefresh = 0;
+        dirty = false;
     }
 }
 
 //*********************************************
-//*
 //*       joystick
-//*
 //*********************************************
 void BBDisplay::joystick()
 {
@@ -330,13 +247,9 @@ void BBDisplay::joystick()
     int btDroit = digitalRead(config.digitalInput[0]);
     int btBas = digitalRead(config.digitalInput[2]);
     int btHaut = digitalRead(config.digitalInput[3]);
-    // int btGauche = digitalRead(11);
-    // int btDroit = digitalRead(A5);
-    // int btBas = digitalRead(12);
-    // int btHaut = digitalRead(13);
 
-    char blancs[20] = "           ";
-    char titre[20] = " Joystick  ";
+    const char *blancs = "           ";
+    const char *titre = " Joystick  ";
 
     oled.setTextSize(1);
     oled.setTextColor(WHITE);
@@ -344,39 +257,24 @@ void BBDisplay::joystick()
 
     oled.print(blancs);
     oled.print("   [");
-    if (btHaut == 0)
-        oled.print("*");
-    else
-        oled.print(" ");
+    oled.print(btHaut == 0 ? "*" : " ");
     oled.println("]");
 
     oled.print(titre);
     oled.print("[");
-    if (btGauche == 0)
-        oled.print("*");
-    else
-        oled.print(" ");
-    oled.print("]");
-    oled.print("   [");
-    if (btDroit == 0)
-        oled.print("*");
-    else
-        oled.print(" ");
+    oled.print(btGauche == 0 ? "*" : " ");
+    oled.print("]   [");
+    oled.print(btDroit == 0 ? "*" : " ");
     oled.println("]");
 
     oled.print(blancs);
     oled.print("   [");
-    if (btBas == 0)
-        oled.print("*");
-    else
-        oled.print(" ");
+    oled.print(btBas == 0 ? "*" : " ");
     oled.print("]");
 }
 
 //*********************************************
-//*
 //*       displayConfig
-//*
 //*********************************************
 void BBDisplay::displayConfig()
 {
@@ -391,9 +289,7 @@ void BBDisplay::displayConfig()
 }
 
 //*********************************************
-//*
 //*       displayBattery
-//*
 //*********************************************
 void BBDisplay::displayBattery()
 {
@@ -402,16 +298,8 @@ void BBDisplay::displayBattery()
     oled.setCursor(0, 0);
     oled.print(getTranslatedString(KEY_BATTERY));
     float tmp = getVbat();
-    // map batterie level between 3,7V and 4,2V to %
-    int charge = map(tmp * 100, 370, 420, 0, 100);
-    if (charge > 100)
-    {
-        charge = 100;
-    }
-    else if (charge < 0)
-    {
-        charge = 0;
-    }
+    // map battery level between 3.7V and 4.2V to %
+    int charge = constrain(map(tmp * 100, 370, 420, 0, 100), 0, 100);
     oled.print("Vbat = ");
     oled.print(tmp);
     oled.print("V (");
@@ -420,23 +308,13 @@ void BBDisplay::displayBattery()
     oled.print("[");
     for (int i = 0; i <= 95; i += 12)
     {
-        if (i <= charge)
-        {
-            oled.print("*");
-        }
-        else
-        {
-            oled.print(" ");
-        }
+        oled.print(i <= charge ? "*" : " ");
     }
     oled.println("]");
-    oled.display();
 }
 
 //*********************************************
-//*
 //*       displayLicences
-//*
 //*********************************************
 void BBDisplay::displayLicences()
 {
@@ -447,61 +325,74 @@ void BBDisplay::displayLicences()
 }
 
 //*********************************************
-//*
 //*       update
-//*
+//*       Static screens are drawn and pushed once.
+//*       Dynamic screens are sampled every tick but drawn/pushed every FRAME_DIVIDER ticks.
 //*********************************************
 void BBDisplay::update(void)
 {
+    bool frameDue = false;
+    if (++cptRefresh >= FRAME_DIVIDER)
+    {
+        cptRefresh = 0;
+        frameDue = true;
+    }
+
     switch (displayMode)
     {
     case 0:
     case 30:
     case 32:
     case 36:
-        // nothing to display
+        // static screen already displayed
         break;
     case 1:
         oled.clearDisplay();
         DisplayBanner();
+        dirty = true;
         displayMode = 0;
         break;
     case 20:
-        displayMode = 21;
+    case 22:
+    case 24:
+        idxTblCapteur = 0;
+        displayMode++;
         break;
     case 21:
-        oled.clearDisplay();
-        capteurs(0); // 2 analog inputs
-        break;
-    case 22:
-        displayMode = 23;
-        break;
     case 23:
-        oled.clearDisplay();
-        capteurs(1); // first analog input
-        break;
-    case 24:
-        displayMode = 25;
-        break;
     case 25:
-        oled.clearDisplay();
-        capteurs(2); // second analog input
+    {
+        int type = (displayMode - 21) / 2; // 21 -> 0 (2 inputs), 23 -> 1, 25 -> 2
+        sampleSensors(type);
+        if (frameDue)
+        {
+            oled.clearDisplay();
+            capteurs(type);
+            dirty = true;
+        }
         break;
+    }
     case 26:
         displayMode = 27;
         break;
     case 27:
-        oled.clearDisplay();
-        joystick(); // 4 digital inputs
+        if (frameDue)
+        {
+            oled.clearDisplay();
+            joystick(); // 4 digital inputs
+            dirty = true;
+        }
         break;
     case 31:
         oled.clearDisplay();
         displayConfig();
+        dirty = true;
         displayMode = 32;
         break;
     case 33:
         oled.clearDisplay();
         displayBattery();
+        dirty = true;
         cptDisplayBatt = 0;
         displayMode = 34;
         break;
@@ -510,12 +401,14 @@ void BBDisplay::update(void)
         {
             oled.clearDisplay();
             displayBattery();
+            dirty = true;
             cptDisplayBatt = 0;
         }
         break;
     case 35:
         oled.clearDisplay();
         displayLicences();
+        dirty = true;
         displayMode = 36;
         break;
     default:
@@ -526,91 +419,78 @@ void BBDisplay::update(void)
 }
 
 //*********************************************
-//*
 //*       checkButtons
-//*
 //*********************************************
 void BBDisplay::checkButtons(void)
 {
     int buttonPressed = isButtonPressed();
 
-    if (buttonPressed != 0)
-    {
-        if (buttonNotReleased == 0)
-        {
-            switch (displayMode)
-            {
-            }
-            if (button_A_pressed == 1)
-            {
-                displayMode = 1;
-                Serial.println("Banner screen");
-            }
-            if (button_B_pressed == 1)
-            {
-                switch (displayMode)
-                {
-                case 21: // Display capteur 1 curve
-                    displayMode = 22;
-                    break;
-                case 23: // Display capteur 2 curve
-                    displayMode = 24;
-                    break;
-                case 25: // Display joystick
-                    displayMode = 26;
-                    break;
-                default: // Display 2 capteurs curves
-                    displayMode = 20;
-                }
-            }
-            if (button_C_pressed == 1)
-            {
-                switch (displayMode)
-                {
-                case 31: // nothing to do
-                case 33: // nothing to do
-                case 35: // nothing to do
-                    break;
-                case 32: // display 1st screen (Parameters)
-                    displayMode = 33;
-                    break;
-                case 34: // display 2nd screen (Battery)
-                    displayMode = 35;
-                    break;
-                case 36: // display 3rd screen (Licences)
-                    displayMode = 31;
-                    break;
-                default: // first press of C button
-                    displayMode = 31;
-                    break;
-                }
-            }
-            buttonNotReleased = 1;
-        }
-    }
-    else
+    if (buttonPressed == 0)
     {
         buttonNotReleased = 0;
+        return;
+    }
+    if (buttonNotReleased != 0)
+    {
+        return;
+    }
+    buttonNotReleased = 1;
+
+    if (button_A_pressed == 1)
+    {
+        displayMode = 1;
+        Serial.println("Banner screen");
+    }
+    if (button_B_pressed == 1)
+    {
+        switch (displayMode)
+        {
+        case 21: // Display capteur 1 curve
+            displayMode = 22;
+            break;
+        case 23: // Display capteur 2 curve
+            displayMode = 24;
+            break;
+        case 25: // Display joystick
+            displayMode = 26;
+            break;
+        default: // Display 2 capteurs curves
+            displayMode = 20;
+        }
+    }
+    if (button_C_pressed == 1)
+    {
+        switch (displayMode)
+        {
+        case 31: // nothing to do
+        case 33:
+        case 35:
+            break;
+        case 32: // display 2nd screen (Battery)
+            displayMode = 33;
+            break;
+        case 34: // display 3rd screen (Licences)
+            displayMode = 35;
+            break;
+        case 36: // back to 1st screen (Parameters)
+            displayMode = 31;
+            break;
+        default: // first press of C button
+            displayMode = 31;
+            break;
+        }
     }
 }
 
-
 //*********************************************
-//*
 //*       getTranslatedString
-//*
 //*********************************************
-String BBDisplay::getTranslatedString(int key)
+const char *BBDisplay::getTranslatedString(int key)
 {
-    // get the translated value of string identified by the key
     String language = config.language;
     if (language.equals("FR"))
     {
         return FR_Strings[key];
-    }
-    else if (language.equals("EN"))
-    {
-        return EN_Strings[key];
     }
     else if (language.equals("ES"))
     {

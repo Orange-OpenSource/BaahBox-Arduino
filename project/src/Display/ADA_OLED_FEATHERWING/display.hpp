@@ -30,8 +30,6 @@
 
 #include "tools.hpp"
 
-extern Adafruit_SSD1306 display;
-
 #if defined(ESP8266)
 #define BUTTON_A 0
 #define BUTTON_B 16
@@ -65,10 +63,12 @@ extern Adafruit_SSD1306 display;
 #define LED 13
 #endif
 
-#if (SSD1306_LCDHEIGHT != 32)
-#error ("Height incorrect, please fix Adafruit_SSD1306.h!");
-#endif
 #define WIRE Wire
+#define OLED_WIDTH 128
+#define OLED_HEIGHT 32
+#define GRAPH_W2 62  // width of one graph when 2 sensors are displayed
+#define GRAPH_W1 126 // width of the graph when 1 sensor is displayed
+#define FRAME_DIVIDER 6 // dynamic screens are pushed every FRAME_DIVIDER scheduler ticks
 
 extern genericSensorClass genericSensor;
 
@@ -86,19 +86,21 @@ private:
   int button_A_pressed;
   int button_B_pressed;
   int button_C_pressed;
-  int tblCapteur1[62], tblCapteur2[62];
-  int tblCapteur[126];
+  int tblCapteur1[GRAPH_W2], tblCapteur2[GRAPH_W2];
+  int tblCapteur[GRAPH_W1];
   int capteur1, capteur2, idxTblCapteur;
   int displayMode;
   int buttonNotReleased;
 
   int cptRefresh = 0;
+  bool dirty = false; // true when the buffer has changed and must be pushed
 
   Adafruit_SSD1306 oled;
 
   void DisplayBanner(void);
   int isButtonPressed(void);
   void displayAxes(int type);
+  void sampleSensors(int type);
   void capteurs(int type);
   void displayAnalogInputs(int channel, int type);
   void joystick(void);
@@ -106,9 +108,8 @@ private:
   void displayBattery(void);
 
   void displayConfig(void);
-  void displayConfig2(void);
   void displayLicences(void);
-  String getTranslatedString(int key);
+  const char *getTranslatedString(int key);
 };
 
 #endif /* display_hpp */

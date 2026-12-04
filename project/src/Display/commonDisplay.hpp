@@ -28,8 +28,8 @@
 #define KEY_BATTERY 4
 #define KEY_LICENCE 5
 
-const String EN_Strings[] = {"Sensor ", "Used channels:", "Settings", "Version: ", "Battery: ", "Copyright (c) 2026\nOrange SA\nLicence: GPLv3"};
-const String FR_Strings[] = {"Capteur ", "Canaux utilises : ", "Parametres", "Version : ", "Batterie : ", "Copyright (c) 2026\nOrange SA\nLicence: GPLv3"};
-const String ES_Strings[] = {"Sensor ", "Canales usados : ", "Configuraciones", "Version: ", "Batería: ", "Copyright (c) 2026\nOrange SA\nLicencia: GPLv3"};
+const char *const EN_Strings[] = {"Sensor ", "Used channels:", "Settings", "Version: ", "Battery: ", "Copyright (c) 2026\nOrange SA\nLicence: GPLv3"};
+const char *const FR_Strings[] = {"Capteur ", "Canaux utilises : ", "Parametres", "Version : ", "Batterie : ", "Copyright (c) 2026\nOrange SA\nLicence: GPLv3"};
+const char *const ES_Strings[] = {"Sensor ", "Canales usados : ", "Configuraciones", "Version: ", "Batería: ", "Copyright (c) 2026\nOrange SA\nLicencia: GPLv3"};
 
 #endif

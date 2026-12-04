@@ -518,7 +518,7 @@ void BBDisplay::checkButtons(void)
 //*********************************************
 //*       getTranslatedString
 //*********************************************
-String BBDisplay::getTranslatedString(int key)
+const char *BBDisplay::getTranslatedString(int key)
 {
     String language = config.language;
     if (language.equals("FR"))
